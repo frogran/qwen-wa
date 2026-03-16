@@ -1,0 +1,30 @@
+# Data & secrets
+data/
+.env
+
+# Node
+node_modules/
+bridge/node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+dist/
+*.egg-info/
+.eggs/
+
+# WhatsApp session
+.wwebjs_auth/
+.wwebjs_cache/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride

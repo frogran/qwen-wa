@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* RTL support for Hebrew */
+[dir="rtl"] {
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: #ccc;
+  border-radius: 3px;
+}
+
+/* WhatsApp-style message bubbles */
+.bubble-in {
+  @apply bg-white rounded-2xl rounded-tl-sm shadow-sm;
+}
+.bubble-out {
+  @apply bg-wa-light-green rounded-2xl rounded-tr-sm shadow-sm;
+}
+
+/* Suggestion card hover effect */
+.suggestion-card {
+  @apply transition-all duration-150 cursor-default;
+}
+.suggestion-card:hover {
+  @apply -translate-y-0.5 shadow-md;
+}
