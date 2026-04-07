@@ -11,6 +11,7 @@ import ContactProfilePanel from '@/components/ContactProfile';
 import UserMemoryPanel from '@/components/UserMemoryPanel';
 import ChatDashboard from '@/components/ChatDashboard';
 import StatusBar from '@/components/StatusBar';
+import ScheduledMessages from '@/components/ScheduledMessages';
 
 interface SuggestionsState {
   messageId: number;
@@ -42,6 +43,7 @@ export default function ChatPage() {
   const [wsConnected, setWsConnected] = useState(false);
   const [chats, setChats] = useState<ReturnType<typeof Object.create>>([]);
   const [regenerating, setRegenerating] = useState(false);
+  const [lastWsEvent, setLastWsEvent] = useState<WsEvent | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -100,6 +102,7 @@ export default function ChatPage() {
     const checkConn = setInterval(() => setWsConnected(wsClient.isConnected()), 1000);
 
     const unsub = wsClient.subscribe((ev: WsEvent) => {
+      setLastWsEvent(ev);
       if (ev.event === 'status') {
         const d = ev.data as { llm_ready?: boolean; llm_loading?: boolean };
         if (typeof d.llm_ready === 'boolean') setLlmReady(d.llm_ready);
@@ -318,6 +321,7 @@ export default function ChatPage() {
                         text={text}
                         index={i}
                         language={suggestions.language}
+                        contactId={contactId}
                       />
                     ))}
                   </div>
@@ -331,6 +335,9 @@ export default function ChatPage() {
                   </p>
                 )}
               </div>
+
+              {/* Scheduled messages */}
+              <ScheduledMessages contactId={contactId} wsEvents={lastWsEvent} />
             </div>
 
             {/* Side panel */}

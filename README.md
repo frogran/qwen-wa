@@ -19,6 +19,7 @@ Qwen-WA reads your WhatsApp conversations and surfaces AI-generated reply sugges
 | **Hebrew + English support** | Detects language per message; Hebrew rendered RTL; mixed-language chats handled gracefully |
 | **Local Qwen chat** | Standalone chat UI at `/local-chat` — talk directly to the local model |
 | **Chat selection** | Pick up to 5 WhatsApp chats to monitor; others are ignored |
+| **Scheduled messages** | Schedule any suggestion to send later via the bridge — Israel-time picker with preset times (9 AM / 12 PM / 6 PM), UTC-safe storage, auto-send every 30 s, cancel from the chat panel |
 | **Persistent memory** | Everything stored in a local SQLite database — restarts pick up where you left off |
 
 ---
@@ -115,6 +116,7 @@ Open any selected chat by clicking it in the sidebar.
 - **Suggestions appear at the bottom** of the chat view automatically after every new message (in *or* out)
 - When the last message was **sent by you**, the suggestions shift to "what to say next" continuations
 - Click any suggestion card to **copy it to clipboard**, then paste into WhatsApp
+- Click **🕐 Send Later** on any suggestion card to open the scheduler — pick an Israel-time preset or a custom datetime, confirm, and the backend will send it automatically
 - Hit **↺ Regenerate** at any time to get a fresh set of 3 suggestions
 
 ### Contact profile & memory
@@ -150,6 +152,29 @@ Click **Profile → 📊 Analytics** to open the per-chat analytics panel.
 - The `analysis_started` / `analysis_ready` WebSocket events drive a live spinner → populated dashboard flow
 - New messages automatically increment the counters (no LLM re-run needed)
 
+### Scheduled messages
+
+Any suggestion can be scheduled to send later without leaving the app.
+
+1. Click **🕐 Send Later** on a suggestion card — the inline scheduler expands
+2. Choose a preset (9 AM / 12 PM / 6 PM Israel time, tomorrow) or pick a custom Israel-time datetime
+3. The picker shows your local timezone equivalent so there's no mental conversion
+4. Click **Confirm Schedule** — the backend stores the message as `pending`
+
+**How it works under the hood:**
+- The FastAPI scheduler loop (`_scheduler_loop`) polls every 30 seconds
+- Due messages are sent via `POST /send` on the bridge, then marked `sent`
+- `scheduled_sent` / `scheduled_failed` WebSocket events refresh the chat panel in real time
+- Pending scheduled messages for the active chat are shown in an **orange panel** below the suggestions — click **Cancel** to remove one
+
+**API endpoints:**
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/schedule` | Create a scheduled message |
+| `GET` | `/schedule?contact_id=…&status=pending` | List pending messages |
+| `DELETE` | `/schedule/{id}` | Cancel a pending message |
+
 ### Local Qwen chat
 
 Visit `http://localhost:3000/local-chat` for a standalone chat interface directly with the Qwen model — useful for testing prompts or asking questions without any WhatsApp context.
@@ -177,7 +202,7 @@ Supports a **Thinking** toggle that enables extended chain-of-thought reasoning 
 | **Bridge** | Node.js + whatsapp-web.js | WhatsApp session; forwards messages to backend; serves chat history REST API |
 | **Backend** | Python + FastAPI + mlx-lm | Inference, memory, analytics, WebSocket push |
 | **Frontend** | Next.js 14 + TypeScript + Tailwind | Chat UI, suggestion cards, profile panels, analytics dashboard |
-| **Database** | SQLite (`data/memory.db`) | Messages, contacts, user profile, selected chats, chat analysis |
+| **Database** | SQLite (`data/memory.db`) | Messages, contacts, user profile, selected chats, chat analysis, scheduled messages |
 | **Model** | `mlx-community/Qwen3.5-9B-4bit` | All LLM inference runs locally via MLX |
 
 ### Data flow (incoming message)
@@ -215,12 +240,13 @@ qwen-wa/
     │   ├── chat/[id]/page.tsx  # Chat view (suggestions + tabs)
     │   └── local-chat/page.tsx # Standalone Qwen chat UI
     ├── components/
-    │   ├── ChatDashboard.tsx   # Analytics panel
-    │   ├── ChatList.tsx        # Sidebar chat list
-    │   ├── MessageBubble.tsx   # RTL-aware message bubble
-    │   ├── SuggestionCard.tsx  # Copyable suggestion card
-    │   ├── ContactProfile.tsx  # Contact memory panel
-    │   └── UserMemoryPanel.tsx # Your user profile panel
+    │   ├── ChatDashboard.tsx      # Analytics panel
+    │   ├── ChatList.tsx           # Sidebar chat list
+    │   ├── MessageBubble.tsx      # RTL-aware message bubble
+    │   ├── SuggestionCard.tsx     # Suggestion card with Copy + Send Later scheduler
+    │   ├── ScheduledMessages.tsx  # Pending scheduled messages panel (cancel / WS refresh)
+    │   ├── ContactProfile.tsx     # Contact memory panel
+    │   └── UserMemoryPanel.tsx    # Your user profile panel
     └── lib/
         ├── api.ts              # Typed API client
         └── websocket.ts        # Auto-reconnecting WS singleton

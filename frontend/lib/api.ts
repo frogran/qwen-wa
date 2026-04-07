@@ -64,6 +64,16 @@ export interface UserProfile {
   last_updated?: string;
 }
 
+export interface ScheduledMessage {
+  id: number;
+  contact_id: string;
+  body: string;
+  scheduled_at: string; // UTC ISO8601
+  status: 'pending' | 'sent' | 'cancelled' | 'failed';
+  created_at: string;
+  sent_at?: string | null;
+}
+
 export interface ChatAnalysis {
   chat_id: string;
   total_messages: number;
@@ -144,4 +154,18 @@ export const api = {
     fetchJson<{ suggestions: string[]; language: string; last_direction: string }>(
       `/suggestions/${encodeURIComponent(contactId)}`
     ).then((r) => r.suggestions),
+
+  scheduleMessage: (contactId: string, body: string, scheduledAtUtc: string) =>
+    fetchJson<{ status: string; id: number; scheduled_at: string }>('/schedule', {
+      method: 'POST',
+      body: JSON.stringify({ contact_id: contactId, body, scheduled_at: scheduledAtUtc }),
+    }),
+
+  getScheduled: (contactId?: string) => {
+    const qs = contactId ? `?contact_id=${encodeURIComponent(contactId)}&status=pending` : '?status=pending';
+    return fetchJson<ScheduledMessage[]>(`/schedule${qs}`);
+  },
+
+  cancelScheduled: (id: number) =>
+    fetchJson<{ status: string; id: number }>(`/schedule/${id}`, { method: 'DELETE' }),
 };

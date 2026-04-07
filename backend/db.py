@@ -16,6 +16,18 @@ logger = logging.getLogger(__name__)
 DB_PATH = Path(__file__).parent.parent / "data" / "memory.db"
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contact_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  scheduled_at TEXT NOT NULL,
+  status TEXT DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_status ON scheduled_messages(status, scheduled_at);
+
 CREATE TABLE IF NOT EXISTS contacts (
   id TEXT PRIMARY KEY,
   name TEXT,
@@ -404,4 +416,72 @@ async def upsert_chat_analysis(chat_id: str, **fields) -> None:
             """,
             vals,
         )
+        await db.commit()
+
+
+# ── Scheduled messages ─────────────────────────────────────────────────────────
+
+async def create_scheduled_message(
+    contact_id: str, body: str, scheduled_at: str
+) -> int:
+    """Insert a scheduled message. scheduled_at must be UTC ISO8601."""
+    async with get_db() as db:
+        cursor = await db.execute(
+            """
+            INSERT INTO scheduled_messages (contact_id, body, scheduled_at, status, created_at)
+            VALUES (?, ?, ?, 'pending', datetime('now'))
+            """,
+            (contact_id, body, scheduled_at),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def get_scheduled_messages(
+    contact_id: Optional[str] = None, status: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    query = "SELECT * FROM scheduled_messages WHERE 1=1"
+    params: list = []
+    if contact_id:
+        query += " AND contact_id = ?"
+        params.append(contact_id)
+    if status:
+        query += " AND status = ?"
+        params.append(status)
+    query += " ORDER BY scheduled_at ASC"
+    async with get_db() as db:
+        async with db.execute(query, params) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+
+async def get_due_scheduled_messages() -> List[Dict[str, Any]]:
+    """Return pending messages whose scheduled_at is in the past (UTC)."""
+    async with get_db() as db:
+        async with db.execute(
+            """
+            SELECT * FROM scheduled_messages
+            WHERE status = 'pending'
+              AND scheduled_at <= datetime('now')
+            ORDER BY scheduled_at ASC
+            """,
+        ) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+
+async def update_scheduled_message_status(
+    msg_id: int, status: str, sent_at: Optional[str] = None
+) -> None:
+    async with get_db() as db:
+        if sent_at:
+            await db.execute(
+                "UPDATE scheduled_messages SET status = ?, sent_at = ? WHERE id = ?",
+                (status, sent_at, msg_id),
+            )
+        else:
+            await db.execute(
+                "UPDATE scheduled_messages SET status = ? WHERE id = ?",
+                (status, msg_id),
+            )
         await db.commit()

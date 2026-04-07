@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Set
 
 import httpx
@@ -70,6 +71,45 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
+async def _scheduler_loop() -> None:
+    """Check every 30 s for scheduled messages that are due and send them."""
+    while True:
+        try:
+            due = await db.get_due_scheduled_messages()
+            for msg in due:
+                await _send_scheduled(msg)
+        except Exception as e:
+            logger.error(f"Scheduler error: {e}")
+        await asyncio.sleep(30)
+
+
+async def _send_scheduled(msg: dict) -> None:
+    msg_id = msg["id"]
+    contact_id = msg["contact_id"]
+    body = msg["body"]
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.post(
+                f"{BRIDGE_URL}/send",
+                json={"contact_id": contact_id, "body": body},
+            )
+            r.raise_for_status()
+        sent_at = datetime.now(timezone.utc).isoformat()
+        await db.update_scheduled_message_status(msg_id, "sent", sent_at)
+        logger.info(f"Scheduled message {msg_id} sent to {contact_id}")
+        await manager.broadcast(
+            "scheduled_sent",
+            {"id": msg_id, "contact_id": contact_id},
+        )
+    except Exception as e:
+        logger.error(f"Failed to send scheduled message {msg_id}: {e}")
+        await db.update_scheduled_message_status(msg_id, "failed")
+        await manager.broadcast(
+            "scheduled_failed",
+            {"id": msg_id, "contact_id": contact_id, "error": str(e)},
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
@@ -85,6 +125,10 @@ async def lifespan(app: FastAPI):
     )
     thread.start()
     logger.info("LLM loading started in background thread")
+
+    # Start scheduled message dispatcher
+    asyncio.create_task(_scheduler_loop())
+    logger.info("Scheduler loop started")
 
     yield
     # Shutdown — nothing special needed
@@ -500,6 +544,56 @@ async def _run_analysis_and_notify(chat_id: str, chat_name: str) -> None:
         await manager.broadcast(
             "analysis_error", {"chat_id": chat_id, "error": str(e)}
         )
+
+
+# ── Scheduled messages routes ─────────────────────────────────────────────────
+
+@app.post("/schedule")
+async def create_schedule(data: dict):
+    """
+    Schedule a message to be sent at a specific time.
+    Body: { "contact_id": "...", "body": "...", "scheduled_at": "<UTC ISO8601>" }
+    """
+    contact_id = data.get("contact_id")
+    body = data.get("body")
+    scheduled_at = data.get("scheduled_at")
+
+    if not contact_id or not body or not scheduled_at:
+        raise HTTPException(status_code=400, detail="contact_id, body, scheduled_at required")
+
+    # Validate it's a future time
+    try:
+        send_time = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+        if send_time.tzinfo is None:
+            send_time = send_time.replace(tzinfo=timezone.utc)
+        if send_time <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=400, detail="scheduled_at must be in the future")
+        # Normalise to UTC string for SQLite
+        scheduled_at_utc = send_time.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid scheduled_at: {e}")
+
+    msg_id = await db.create_scheduled_message(contact_id, body, scheduled_at_utc)
+    return {"status": "scheduled", "id": msg_id, "scheduled_at": scheduled_at_utc}
+
+
+@app.get("/schedule")
+async def list_schedule(contact_id: str = None, status: str = None):
+    """List scheduled messages, optionally filtered by contact_id and/or status."""
+    return await db.get_scheduled_messages(contact_id=contact_id, status=status)
+
+
+@app.delete("/schedule/{msg_id}")
+async def cancel_schedule(msg_id: int):
+    """Cancel a pending scheduled message."""
+    messages = await db.get_scheduled_messages()
+    found = next((m for m in messages if m["id"] == msg_id), None)
+    if not found:
+        raise HTTPException(status_code=404, detail="Scheduled message not found")
+    if found["status"] != "pending":
+        raise HTTPException(status_code=400, detail=f"Cannot cancel message with status '{found['status']}'")
+    await db.update_scheduled_message_status(msg_id, "cancelled")
+    return {"status": "cancelled", "id": msg_id}
 
 
 # ── WebSocket endpoint ────────────────────────────────────────────────────────
